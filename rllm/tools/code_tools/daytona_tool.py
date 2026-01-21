@@ -1,4 +1,5 @@
 import os
+import threading
 from typing import Any
 
 try:
@@ -44,6 +45,7 @@ class DaytonaCodeTool(CodeTool):
         """Initialize multiple sandbox environments."""
         self.sandboxes = []
         self.cur_sandbox_idx = 0
+        self._sandbox_lock = threading.Lock()
         for _ in range(self.n_sandboxes):
             sandbox = self.client.create()
             self.sandboxes.append(sandbox)
@@ -83,12 +85,14 @@ class DaytonaCodeTool(CodeTool):
         id = kwargs.get("id", None)
         max_retries = kwargs.get("max_retries", 3)
 
-        if id is not None:
-            self.cur_sandbox_idx = id % self.n_sandboxes
-        else:
-            # Round-robin distribution
-            self.cur_sandbox_idx = (self.cur_sandbox_idx + 1) % self.n_sandboxes
-        sandbox = self.sandboxes[self.cur_sandbox_idx]
+        # Thread-safe sandbox selection
+        with self._sandbox_lock:
+            if id is not None:
+                self.cur_sandbox_idx = id % self.n_sandboxes
+            else:
+                # Round-robin distribution
+                self.cur_sandbox_idx = (self.cur_sandbox_idx + 1) % self.n_sandboxes
+            sandbox = self.sandboxes[self.cur_sandbox_idx]
 
         while max_retries > 0:
             try:
