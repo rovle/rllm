@@ -1,3 +1,4 @@
+import ast
 import os
 from typing import Any
 
@@ -11,6 +12,52 @@ from rllm.tools.code_tools.code_tool import CodeTool, CodeToolOutput
 
 DAYTONA_API_KEY = os.environ.get("DAYTONA_API_KEY", None)
 DAYTONA_API_URL = os.environ.get("DAYTONA_API_URL", None)
+
+
+def ensure_print_result(code: str) -> str:
+    """
+    Convert the last expression to a print statement for stdout capture.
+
+    Daytona's SDK only captures stdout/stderr, not expression return values.
+    This function transforms a trailing expression like `result` into
+    `print(repr(result))` so the value appears in stdout.
+
+    Args:
+        code: Python code to process
+
+    Returns:
+        Modified code with the last expression wrapped in print(repr(...))
+    """
+    if not code.strip():
+        return code
+    try:
+        tree = ast.parse(code)
+        body = tree.body
+        # If the last statement is a bare expression, wrap it in print(repr(...))
+        if body and isinstance(body[-1], ast.Expr):
+            expr_value = body[-1].value
+            # Create print(repr(expr_value)) to capture the result
+            print_call = ast.Expr(
+                value=ast.Call(
+                    func=ast.Name(id="print", ctx=ast.Load()),
+                    args=[
+                        ast.Call(
+                            func=ast.Name(id="repr", ctx=ast.Load()),
+                            args=[expr_value],
+                            keywords=[],
+                        )
+                    ],
+                    keywords=[],
+                )
+            )
+            body[-1] = print_call
+            ast.fix_missing_locations(tree)
+        return ast.unparse(tree)
+    except SyntaxError:
+        return code
+    except Exception:
+        # If anything goes wrong, return original code
+        return code
 
 
 class DaytonaCodeTool(CodeTool):
@@ -90,9 +137,12 @@ class DaytonaCodeTool(CodeTool):
             self.cur_sandbox_idx = (self.cur_sandbox_idx + 1) % self.n_sandboxes
         sandbox = self.sandboxes[self.cur_sandbox_idx]
 
+        # Preprocess code to print the last expression's value
+        processed_code = ensure_print_result(code)
+
         while max_retries > 0:
             try:
-                result = sandbox.code_interpreter.run_code(code, timeout=timeout)
+                result = sandbox.code_interpreter.run_code(processed_code, timeout=timeout)
                 break
             except Exception:
                 max_retries -= 1
@@ -110,7 +160,7 @@ class DaytonaCodeTool(CodeTool):
             if result.error.traceback:
                 stderr = result.error.traceback if not stderr else f"{stderr}\n{result.error.traceback}"
 
-        return CodeToolOutput(name=self.name or "daytona_python", stdout=stdout, stderr=stderr, error=error)
+        return CodeToolOutput(name=self.name or "daytona_python", stdout=stdout, stderr=stderr, error=error, output=stdout)
 
     @property
     def json(self) -> dict[str, Any]:
@@ -137,9 +187,17 @@ if __name__ == "__main__":
     from pprint import pprint
 
     interpreter = DaytonaCodeTool()
+
+    # Test expression result capture (the fix!)
+    print("Test 1: Expression result")
+    pprint(interpreter("r = 100\nresult = 4 * r * 2 - 4\nresult"))
+
+    # Test with print statements
+    print("\nTest 2: Print statements")
     pprint(interpreter("print('Hello, world!')\nprint('Run run run.')\nimport math\nmath.sqrt(4)\nmath.sqrt(3)"))
 
     # Test error handling
+    print("\nTest 3: Error handling")
     pprint(interpreter("raise ValueError('Test error')"))
 
     # Clean up
