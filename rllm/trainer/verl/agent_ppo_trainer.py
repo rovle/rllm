@@ -92,6 +92,7 @@ class AgentPPOTrainer(RayPPOTrainer):
         Initialize environment depending on env_class with the necessary extra_info, also set uid of the batch.
         """
         assert self.agent_class is not None and self.env_class is not None, "Agent and environment classes must be provided"
+        self._cleanup_current_envs()
         env_args = batch.non_tensor_batch["extra_info"].tolist()
 
         full_agent_args = dict(self.config.rllm.agent.get("agent_args", {})) | self.agent_args
@@ -122,6 +123,31 @@ class AgentPPOTrainer(RayPPOTrainer):
                 agents[idx] = agent
         self.agent_execution_engine.update_envs_and_agents(envs, agents)
         return envs
+
+    def _cleanup_current_envs(self) -> None:
+        engine = getattr(self, "agent_execution_engine", None)
+        if engine is None:
+            return
+        current_envs = getattr(self.agent_execution_engine, "envs", None)
+        if not current_envs:
+            return
+
+        envs_to_close = [env for env in current_envs if env is not None]
+        if not envs_to_close:
+            return
+
+        def _safe_close(env):
+            try:
+                env.close()
+            except Exception:
+                pass
+
+        max_workers = min(32, len(envs_to_close))
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            for _ in executor.map(_safe_close, envs_to_close):
+                pass
+
+        self.agent_execution_engine.envs = [None for _ in range(len(current_envs))]
 
     def fit_agent(self):
         """
@@ -544,23 +570,26 @@ class AgentPPOTrainer(RayPPOTrainer):
             DataProto: Representation of the agent's trajectories.
             Dict[str:float]: Metrics for the generation process.
         """
-        if timing_raw is None:
-            timing_raw = {}
-        with marked_timer("collect_trajectory", timing_raw):
-            trajectories = []
-            if self.async_rollout_mode:
-                gen_seq_generator = self.generate_agent_trajectories_async(timing_raw=timing_raw, meta_info=meta_info, mode="Token")
-                for _, trajectory in enumerate(gen_seq_generator):
-                    trajectories.append(trajectory)
-            else:
-                raise ValueError("Only async rollout mode is supported")
-        # Sort trajectories by their idx, to ensure they are in order.
-        trajectories.sort(key=lambda x: x["idx"])
+        try:
+            if timing_raw is None:
+                timing_raw = {}
+            with marked_timer("collect_trajectory", timing_raw):
+                trajectories = []
+                if self.async_rollout_mode:
+                    gen_seq_generator = self.generate_agent_trajectories_async(timing_raw=timing_raw, meta_info=meta_info, mode="Token")
+                    for _, trajectory in enumerate(gen_seq_generator):
+                        trajectories.append(trajectory)
+                else:
+                    raise ValueError("Only async rollout mode is supported")
+            # Sort trajectories by their idx, to ensure they are in order.
+            trajectories.sort(key=lambda x: x["idx"])
 
-        with marked_timer("transform_trajectory", timing_raw):
-            # Transform the raw trajectories into DataProto format.
-            final_gen_batch_output, metrics = self._transform_agent_trajectories(trajectories)
-        return final_gen_batch_output, metrics
+            with marked_timer("transform_trajectory", timing_raw):
+                # Transform the raw trajectories into DataProto format.
+                final_gen_batch_output, metrics = self._transform_agent_trajectories(trajectories)
+            return final_gen_batch_output, metrics
+        finally:
+            self._cleanup_current_envs()
 
     def generate_agent_steps(self, timing_raw=None, meta_info=None, uids=None):
         """
@@ -570,22 +599,25 @@ class AgentPPOTrainer(RayPPOTrainer):
             DataProto: Representation of the last step of agent's trajectories.
             Dict[str:List[DataProto]]: Index of the trajectory to the rest of the steps from the trajectory.
         """
-        if timing_raw is None:
-            timing_raw = {}
-        if uids is None:
-            uids = []
-        with marked_timer("collect_trajectory", timing_raw):
-            steps = []
-            gen_seq_generator = self.generate_agent_trajectories_async(timing_raw=timing_raw, meta_info=meta_info, mode="Step")
-            for _, trajectory in enumerate(gen_seq_generator):
-                steps.append(trajectory)
-        # Sort trajectories by their idx, to ensure they are in order.
-        steps.sort(key=lambda x: x["idx"])
+        try:
+            if timing_raw is None:
+                timing_raw = {}
+            if uids is None:
+                uids = []
+            with marked_timer("collect_trajectory", timing_raw):
+                steps = []
+                gen_seq_generator = self.generate_agent_trajectories_async(timing_raw=timing_raw, meta_info=meta_info, mode="Step")
+                for _, trajectory in enumerate(gen_seq_generator):
+                    steps.append(trajectory)
+            # Sort trajectories by their idx, to ensure they are in order.
+            steps.sort(key=lambda x: x["idx"])
 
-        with marked_timer("transform_trajectory", timing_raw):
-            # Transform the raw trajectories into DataProto format.
-            final_gen_batch_output = self._transform_agent_steps(steps, uids=uids)
-        return final_gen_batch_output
+            with marked_timer("transform_trajectory", timing_raw):
+                # Transform the raw trajectories into DataProto format.
+                final_gen_batch_output = self._transform_agent_steps(steps, uids=uids)
+            return final_gen_batch_output
+        finally:
+            self._cleanup_current_envs()
 
     def _transform_agent_trajectories(self, trajectories: list[dict]):
         """

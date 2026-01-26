@@ -27,7 +27,7 @@ export VLLM_ENGINE_ITERATION_TIMEOUT_S=100000000000
 python3 -m examples.math_tool_daytona.train_math_daytona \
     algorithm.adv_estimator=grpo \
     data.train_batch_size=16 \
-    data.val_batch_size=250 \
+    data.val_batch_size=100 \
     data.max_prompt_length=2048 \
     data.max_response_length=8192 \
     actor_rollout_ref.model.path=Qwen/Qwen3-4B \
