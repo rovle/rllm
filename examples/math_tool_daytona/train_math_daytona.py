@@ -19,12 +19,13 @@ from rllm.tools.code_tools import PythonInterpreter
 from rllm.trainer.agent_trainer import AgentTrainer
 
 
-def get_daytona_tool_map(n_sandboxes: int = 8):
+def get_daytona_tool_map(n_sandboxes: int = 1):
     """Create a tool map with Daytona-backed Python interpreter.
 
     Args:
-        n_sandboxes: Number of Daytona sandboxes for parallel execution.
-                     More sandboxes = better parallelism for rollouts.
+        n_sandboxes: Number of Daytona sandboxes per environment instance.
+                     Note: Each environment creates its own tool instance,
+                     so total sandboxes = n_sandboxes × num_environments.
     """
     return {
         "python": partial(
@@ -43,8 +44,8 @@ def main(config):
     test_dataset = DatasetRegistry.load_dataset("aime2024", "test")
 
     # Create Daytona-backed tool map
-    # Using 8 sandboxes to match the number of GPUs for parallel rollouts
-    tool_map = get_daytona_tool_map(n_sandboxes=8)
+    # Using 1 sandbox per environment (environments are created per batch item)
+    tool_map = get_daytona_tool_map(n_sandboxes=1)
 
     agent_args = {
         "tool_map": tool_map,

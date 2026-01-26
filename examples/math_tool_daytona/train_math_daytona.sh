@@ -4,7 +4,7 @@
 # Prerequisites:
 # 1. Set DAYTONA_API_KEY environment variable
 # 2. Prepare datasets: python examples/math_tool/prepare_math_data.py
-# 3. 8x GPUs (A100 40GB+ recommended)
+# 3. 4x GPUs (A100 40GB+ recommended)
 #
 # Usage:
 #   bash examples/math_tool_daytona/train_math_daytona.sh
@@ -63,7 +63,7 @@ python3 -m examples.math_tool_daytona.train_math_daytona \
     algorithm.kl_ctrl.kl_coef=0.001 \
     rllm.mask_truncated_samples=False \
     trainer.critic_warmup=0 \
-    trainer.logger=['console','wandb'] \
+    trainer.logger=['console'] \
     trainer.project_name='rllm-daytona-demo' \
     trainer.experiment_name='qwen3-4b-math-daytona' \
     trainer.val_before_train=True \
