@@ -41,3 +41,9 @@ class MultiTool(Tool):
             return ToolOutput(name=tool_name, output=f"Tool {tool_name} not found in tool map")
         tool = self.tool_map[tool_name]
         return tool(*args, **kwargs)
+
+    def close(self):
+        """Clean up all tool resources."""
+        for tool in self.tool_map.values():
+            if hasattr(tool, "_kill_sandbox"):
+                tool._kill_sandbox()

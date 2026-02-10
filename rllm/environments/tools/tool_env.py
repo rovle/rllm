@@ -141,6 +141,11 @@ class ToolEnvironment(BaseEnv):
 
         return tool_outputs
 
+    def close(self):
+        """Clean up tool resources."""
+        if hasattr(self.tools, "close"):
+            self.tools.close()
+
     @staticmethod
     def from_dict(env_args: dict) -> "ToolEnvironment":
         tools = env_args.pop("tools", None)
